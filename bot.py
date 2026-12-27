@@ -1,12 +1,12 @@
-import nextcord, sqlite3, math, logging, sys, socket, os, argparse
+import nextcord, sqlite3, logging, sys, socket, os, argparse
 import random
 from datetime import datetime
 from asyncio import sleep
 from nextcord.ext import commands, tasks, application_checks
-from nextcord.ui import Select, Button, button, View
+from utils.courseView import FilesView, DiscussionsView
 from utils import moodleUtils as mdlutils
 from utils.loggingUtils import prepare_logger, ApplicationLogger
-from utils.formattingUtils import messageSplitter, filesizeConversion, textClipper
+from utils.formattingUtils import messageSplitter, filesizeConversion
 from utils.config import Config
 
 parser = argparse.ArgumentParser(add_help=True)
@@ -49,148 +49,6 @@ except socket.gaierror:
     sys.exit(1)
 
 
-class filesView(View):
-
-    def __init__(self):
-        self.timeout = None
-        super().__init__()
-        myoptions = []
-        self.discussionData = []
-        self.currentPage = 1
-        connector = sqlite3.connect(config.SQLITE_DB_PATH)
-        cursor = connector.cursor()
-        data = cursor.execute("SELECT Fullname, courseID FROM Courses").fetchall()
-        connector.close()
-        self.totalPages = 0
-        for courseName, courseID in data:
-            courseName = textClipper(courseName, 100)
-            myoptions.append(nextcord.SelectOption(label=courseName, value=str(courseID)))
-
-        # Discord allows us to send up to 25 options, so we must limit them to 25 and warn user
-        courseSelect = Select(placeholder="Choose a course", min_values=1, max_values=1, options=myoptions[:25])
-        warn_user = True if len(myoptions) > 25 else False
-        self.fileData: list[str]
-
-        async def selectCallback(interaction: nextcord.Interaction):  
-            appLogger.dc_print(f"User {interaction.user} selected course with ID {courseSelect.values[0]} in the Files menu")        
-            connector = sqlite3.connect(config.SQLITE_DB_PATH)
-            cursor= connector.cursor()
-            self.fileData = cursor.execute("SELECT Filename,ID,URL,Size FROM Files WHERE courseID=?", (int(courseSelect.values[0]),)).fetchall()
-            connector.close()
-            self.totalPages = int(math.ceil(len(self.fileData)/float(config.FILES_PER_PAGE)))
-            embed = nextcord.Embed(color=config.FILE_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            for row in self.fileData[:config.FILES_PER_PAGE]:
-                embed.add_field(name=row[0],value=f"{filesizeConversion(row[3])} | [Download]({row[2].replace('webservice/', '')})")
-            appLogger.dc_print(f"Responding with {self.totalPages} pages!")
-            message = "Warning! You are registered to more than 25 courses. You can select from max 25 courses" if warn_user else ""
-            await interaction.response.edit_message(content=message, embed=embed, view=self)
-
-        courseSelect.callback = selectCallback
-        self.add_item(courseSelect)
-    
-    @button(emoji="◀️", style=nextcord.ButtonStyle.blurple)
-    async def leftCallback(self, button: Button, interaction: nextcord.Interaction):
-        appLogger.dc_print(f"User {interaction.user} requested prev page in Files")
-        if self.currentPage > 1:
-            self.currentPage -= 1
-            embed = nextcord.Embed(color=config.FILE_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            if self.currentPage == self.totalPages:
-                for row in self.fileData[(self.totalPages-1)*config.FILES_PER_PAGE:]:
-                    embed.add_field(name=row[0],value=f"{filesizeConversion(row[3])} | [Download]({row[2].replace('webservice/', '')})")
-            else:
-                for row in self.fileData[(self.currentPage-1)*config.FILES_PER_PAGE : self.currentPage*config.FILES_PER_PAGE]:
-                    embed.add_field(name=row[0],value=f"{filesizeConversion(row[3])} | [Download]({row[2].replace('webservice/', '')})")
-            await interaction.response.edit_message(content="", embed=embed, view=self)
-        else:
-            return
-
-    @button(emoji="▶️", style=nextcord.ButtonStyle.blurple)
-    async def rightCallback(self, button: Button, interaction: nextcord.Interaction):
-        appLogger.dc_print(f"User {interaction.user} requested next page in Files")
-        if self.currentPage < self.totalPages:
-            self.currentPage += 1
-            embed = nextcord.Embed(color=config.FILE_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            if self.currentPage == self.totalPages:
-                for row in self.fileData[(self.totalPages-1)*config.FILES_PER_PAGE:]:
-                    embed.add_field(name=row[0],value=f"{filesizeConversion(row[3])} | [Download]({row[2].replace('webservice/', '')})")
-            else:
-                for row in self.fileData[(self.currentPage-1)*config.FILES_PER_PAGE : self.currentPage*config.FILES_PER_PAGE]:
-                    embed.add_field(name=row[0],value=f"{filesizeConversion(row[3])} | [Download]({row[2].replace('webservice/', '')})")
-            await interaction.response.edit_message(content="", embed=embed, view=self)
-        else:
-            return
-
-class discussionsView(View):
-
-    def __init__(self):
-        self.timeout = None
-        super().__init__()
-        myoptions = []
-        self.discussionData = []
-        self.currentPage = 1
-        connector = sqlite3.connect(config.SQLITE_DB_PATH)
-        cursor = connector.cursor()
-        data = cursor.execute("SELECT Fullname, courseID FROM Courses").fetchall()
-        connector.close()
-        self.totalPages = 0
-        for courseName, courseID in data:
-            courseName = textClipper(courseName, 100)
-            myoptions.append(nextcord.SelectOption(label=courseName, value=str(courseID)))
-
-        # Discord allows us to send up to 25 options, so we must limit them to 25 and warn user
-        courseSelect = Select(placeholder="Choose a course", min_values=1, max_values=1, options=myoptions[:25])
-        warn_user = True if len(myoptions) > 25 else False
-
-        async def selectCallback(interaction: nextcord.Interaction):
-            appLogger.dc_print(f"User {interaction.user} selected course with ID {courseSelect.values[0]} in the Discussions menu")
-            connector = sqlite3.connect(config.SQLITE_DB_PATH)
-            cursor = connector.cursor()
-            self.discussionData = cursor.execute("SELECT Name,ID,URL FROM Discussions WHERE courseID=?", (int(courseSelect.values[0]),)).fetchall()
-            connector.close()
-            self.totalPages = int(math.ceil(len(self.discussionData)/float(config.DISCUSSIONS_PER_PAGE)))
-            embed = nextcord.Embed(color=config.DISCUSSION_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            for row in self.discussionData[:config.DISCUSSIONS_PER_PAGE]:
-                embed.add_field(name=row[0],value=f"[Link]({row[2]})")
-            appLogger.dc_print(f"Responding with {self.totalPages} pages!")
-            message = "Warning! You are registered to more than 25 courses. You can select from max 25 courses" if warn_user else ""
-            await interaction.response.edit_message(content=message, embed=embed, view=self)
-
-        courseSelect.callback = selectCallback
-        self.add_item(courseSelect)
-    
-    @button(emoji="◀️", style=nextcord.ButtonStyle.blurple)
-    async def leftCallback(self, button: Button, interaction: nextcord.Interaction):
-        appLogger.dc_print(f"User {interaction.user} requested prev page in Discussions")
-        if self.currentPage > 1:
-            self.currentPage -= 1
-            embed = nextcord.Embed(color=config.DISCUSSION_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            if self.currentPage == self.totalPages:
-                for row in self.discussionData[(self.totalPages-1)*config.DISCUSSIONS_PER_PAGE:]:
-                    embed.add_field(name=row[0],value=f"[Link]({row[2]})")
-            else:
-                for row in self.discussionData[(self.currentPage-1)*config.DISCUSSIONS_PER_PAGE : self.currentPage*config.DISCUSSIONS_PER_PAGE]:
-                    embed.add_field(name=row[0],value=f"[Link]({row[2]})")
-            await interaction.response.edit_message(content="", embed=embed, view=self)
-        else:
-            return
-
-    @button(emoji="▶️", style=nextcord.ButtonStyle.blurple)
-    async def rightCallback(self, button: Button, interaction: nextcord.Interaction):
-        appLogger.dc_print(f"User {interaction.user} requested next page in Discussions")
-        if self.currentPage < self.totalPages:
-            self.currentPage += 1
-            embed = nextcord.Embed(color=config.DISCUSSION_EMBED_COLOR, title=f"**Page {self.currentPage}/{self.totalPages}**")
-            if self.currentPage == self.totalPages:
-                for row in self.discussionData[(self.totalPages-1)*config.DISCUSSIONS_PER_PAGE:]:
-                    embed.add_field(name=row[0],value=f"[Link]({row[2]})")
-            else:
-                for row in self.discussionData[(self.currentPage-1)*config.DISCUSSIONS_PER_PAGE : self.currentPage*config.DISCUSSIONS_PER_PAGE]:
-                    embed.add_field(name=row[0],value=f"[Link]({row[2]})")
-            await interaction.response.edit_message(content="", embed=embed, view=self)
-        else:
-            return
-
-
 @client.event
 async def on_ready():
     appLogger.dc_print(f"Connected as {client.user}, bot ready!")
@@ -198,12 +56,9 @@ async def on_ready():
 @client.slash_command(name="files", description="Show courses\' files")
 async def fileMenu(interaction: nextcord.Interaction):
     appLogger.dc_print(f"User {interaction.user} used /files command on #{interaction.channel}")
-    connector = sqlite3.connect(config.SQLITE_DB_PATH)
-    cursor = connector.cursor()
-    n_courses = int(cursor.execute("SELECT COUNT(courseID) FROM Courses").fetchone()[0])
-    connector.close()
-    if n_courses > 0:
-        await interaction.response.send_message("Select a course:", view=filesView(), ephemeral=True)
+    view = FilesView(config, appLogger)
+    if view.courses:
+        await interaction.response.send_message("Select a course:", view=view, ephemeral=True)
     else:
         error_message = "No courses found! Please make sure that youre enrolled in courses and bot synchronization is finished!"
         await interaction.response.send_message(error_message, ephemeral=True)
@@ -211,11 +66,9 @@ async def fileMenu(interaction: nextcord.Interaction):
 @client.slash_command(name="discussions", description="Show courses\' discussions")
 async def discussionMenu(interaction: nextcord.Interaction):
     appLogger.dc_print(f"User {interaction.user} used /discussions command on #{interaction.channel}")
-    connector = sqlite3.connect(config.SQLITE_DB_PATH)
-    cursor = connector.cursor()
-    n_courses = int(cursor.execute("SELECT COUNT(courseID) FROM Courses").fetchone()[0])
-    if n_courses > 0:
-        await interaction.response.send_message("Select a course:", view=discussionsView(), ephemeral=True)
+    view = DiscussionsView(config, appLogger)
+    if view.courses:
+        await interaction.response.send_message("Select a course:", view=view, ephemeral=True)
     else:
         error_message = "No courses found! Please make sure that youre enrolled in courses and bot synchronization is finished!"
         await interaction.response.send_message(error_message, ephemeral=True)

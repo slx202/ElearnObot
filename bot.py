@@ -269,15 +269,19 @@ async def check():
         appLogger.mdl_print(getCoursesAPIResponse, True)
         return
 
-    #get all assignment details in a single call
     assignments = moodle.getAssignments(courseIDs=courseIDs)
-    if not "exception" in assignments:
-        coursesAssignmentDetails = moodle.getAssignments(courseIDs=courseIDs)["courses"]
-    else:
-        coursesAssignmentDetails = []
+    if "exception" in assignments:
         message = assignments["message"]
         appLogger.mdl_print(f"Could not fetch assignments! Reason: {message}", True)
-    for courseIndex,course in enumerate(getCoursesAPIResponse):
+
+    # Moodle can omit or reorder modules. cmid, not the assignment instance id,
+    # matches the module id returned by core_course_get_contents.
+    assignmentDates = {
+        (course["id"], item["cmid"]): (item["allowsubmissionsfromdate"], item["duedate"])
+        for course in assignments.get("courses", [])
+        for item in course["assignments"]
+    }
+    for course in getCoursesAPIResponse:
         id = course["id"]
         c = mdlutils.Course(
             mdl_domain=config.DOMAIN,
@@ -290,10 +294,6 @@ async def check():
         appLogger.mdl_print(f"Now refreshing course {c.name}")
         c.refresh()
         courses.append(c)
-        #update time opened and time modified times for assignments
-        for assignmentIndex,assignment in enumerate(coursesAssignmentDetails[courseIndex]["assignments"]):
-            c.assignments[assignmentIndex].timeOpened = assignment["allowsubmissionsfromdate"]
-            c.assignments[assignmentIndex].timeDue = assignment["duedate"]
 
 
     filesCheckQuery = "SELECT TimeModified,URL FROM Files WHERE Filename = ? AND courseID=? AND moduleID=? AND Path=? AND discussionID IS NULL"
@@ -450,6 +450,12 @@ async def check():
 
         for assignment in course.assignments:
             data = cursor.execute(assignmentsCheckQuery, (assignment.ID,)).fetchone()
+            dates = assignmentDates.get((course.ID, assignment.ID))
+            if dates is not None:
+                assignment.timeOpened, assignment.timeDue = dates
+            elif data is not None:
+                # Keep known dates on partial responses. New assignments already have course dates.
+                assignment.timeOpened, assignment.timeDue = data[1], data[2]
             if data != None:
                 if (data[0] != assignment.name or  data[1] != assignment.timeOpened or data[2] != assignment.timeDue):
                     if data[0] != assignment.name:

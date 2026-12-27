@@ -569,7 +569,7 @@ async def check():
                         if len(discussion.message) > 4096:
                             await messageSplitter(appLogger, notificationCh, discussion.message, config.DISCUSSION_LINES_PER_EMBED, "Discussion", course, "NEW", config.DISCUSSION_EMBED_COLOR)
 
-                        elif len(discussion.message) > 0 and len(discussion.message) < 4096:
+                        elif 0 < len(discussion.message) <= 4096:
                             discussionEmbed.set_author(name=f"New discussion in forum \'{forum.name}\' of course {course.name}", url=forum.URL)
                             appLogger.dc_print(f"Sending a new discussion ({discussion.name})!") ## The only call made to Discord from within the loop
                             await notificationCh.send(embed=discussionEmbed)
@@ -630,7 +630,7 @@ async def check():
                 for state in changeLog[courseItem]:
                     message = changeLog[courseItem][state]
                     embedAuthor = f"{state} {courseItem} in course: {course.name}"
-                    if len(message) > 0 and len(message) < 4096:
+                    if 0 < len(message) <= 4096:
                         embed = nextcord.Embed(title=f"{courseItem} list:", color=config.FILE_EMBED_COLOR, description=message)
                         embed.set_author(name=embedAuthor, url=course.URL)
                         appLogger.dc_print(f"Sending {state.lower()} {courseItem.lower()} in course {course.name}")
